@@ -1,0 +1,6 @@
+[bandit]
+exclude_dirs = tests,docs,scripts
+skips = B101,B601
+
+[bandit.assert_used]
+exclude = *_test.py,test_*.py

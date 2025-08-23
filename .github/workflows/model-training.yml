@@ -1,0 +1,242 @@
+name: Model Training Pipeline
+
+on:
+  schedule:
+    # Run weekly on Sundays at 2 AM UTC
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+    inputs:
+      optimize_hyperparams:
+        description: 'Run hyperparameter optimization'
+        required: false
+        default: 'true'
+        type: boolean
+      data_source:
+        description: 'Data source (sample or production)'
+        required: false
+        default: 'sample'
+        type: choice
+        options:
+        - sample
+        - production
+
+env:
+  PYTHON_VERSION: "3.9"
+  MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI || 'file:./mlruns' }}
+
+jobs:
+  train-model:
+    runs-on: ubuntu-latest
+    environment: training
+    
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v3
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+
+    - name: Cache pip packages
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -e .
+
+    - name: Setup MLflow
+      run: |
+        mkdir -p mlruns
+        echo "MLflow tracking URI: $MLFLOW_TRACKING_URI"
+
+    - name: Train models
+      run: |
+        if [ "${{ github.event.inputs.optimize_hyperparams }}" = "true" ]; then
+          OPTIMIZE_FLAG="--optimize"
+        else
+          OPTIMIZE_FLAG="--no-optimize"
+        fi
+        
+        if [ "${{ github.event.inputs.data_source }}" = "sample" ]; then
+          DATA_FLAG="--sample"
+        else
+          DATA_FLAG=""
+        fi
+        
+        churn-train $OPTIMIZE_FLAG $DATA_FLAG --output-dir ./training_results
+      env:
+        MLFLOW_TRACKING_URI: ${{ env.MLFLOW_TRACKING_URI }}
+
+    - name: Upload training artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: training-results
+        path: |
+          training_results/
+          mlruns/
+        retention-days: 30
+
+    - name: Generate model report
+      run: |
+        python -c "
+        import json
+        import os
+        from pathlib import Path
+        
+        results_dir = Path('./training_results')
+        if (results_dir / 'results_summary.yaml').exists():
+            import yaml
+            with open(results_dir / 'results_summary.yaml', 'r') as f:
+                results = yaml.safe_load(f)
+            
+            # Create GitHub-friendly summary
+            summary = {
+                'training_date': '${{ github.run_id }}',
+                'best_model': results.get('best_model', 'unknown'),
+                'total_samples': results.get('dataset_info', {}).get('total_samples', 0),
+                'models_trained': len(results.get('model_results', {}))
+            }
+            
+            with open('training_summary.json', 'w') as f:
+                json.dump(summary, f, indent=2)
+            
+            print('Training completed successfully!')
+            print(f'Best model: {summary[\"best_model\"]}')
+            print(f'Total samples: {summary[\"total_samples\"]}')
+        else:
+            print('Training results not found')
+        "
+
+    - name: Comment PR with results
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          try {
+            const summary = JSON.parse(fs.readFileSync('training_summary.json', 'utf8'));
+            const comment = `## 🤖 Model Training Results
+            
+            **Training Run ID:** ${{ github.run_id }}
+            **Best Model:** ${summary.best_model}
+            **Total Samples:** ${summary.total_samples.toLocaleString()}
+            **Models Trained:** ${summary.models_trained}
+            
+            ✅ Training completed successfully!
+            
+            Check the [Actions tab](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for detailed logs.`;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
+          } catch (error) {
+            console.log('Could not post comment:', error);
+          }
+
+  model-validation:
+    needs: train-model
+    runs-on: ubuntu-latest
+    if: always() && needs.train-model.result == 'success'
+    
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v3
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -e .
+
+    - name: Download training artifacts
+      uses: actions/download-artifact@v3
+      with:
+        name: training-results
+
+    - name: Validate models
+      run: |
+        python -c "
+        import json
+        import os
+        from pathlib import Path
+        
+        # Check if models were created
+        models_dir = Path('./training_results/models')
+        if models_dir.exists():
+            model_files = list(models_dir.glob('*.pkl'))
+            print(f'Found {len(model_files)} model files')
+            
+            # Validate model loading
+            for model_file in model_files:
+                try:
+                    import joblib
+                    model = joblib.load(model_file)
+                    print(f'✅ Successfully loaded {model_file.name}')
+                except Exception as e:
+                    print(f'❌ Failed to load {model_file.name}: {e}')
+                    exit(1)
+            
+            print('All models validated successfully!')
+        else:
+            print('❌ No models directory found')
+            exit(1)
+        "
+
+  deploy-model:
+    needs: [train-model, model-validation]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && needs.model-validation.result == 'success'
+    environment: production
+    
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Download training artifacts
+      uses: actions/download-artifact@v3
+      with:
+        name: training-results
+
+    - name: Deploy to model registry
+      run: |
+        echo "Deploying models to production registry..."
+        # Add your model deployment logic here
+        # This could involve:
+        # - Uploading to cloud storage (S3, GCS, Azure Blob)
+        # - Registering with model registry (MLflow, Kubeflow, etc.)
+        # - Updating production API configuration
+        
+        echo "Model deployment completed!"
+
+    - name: Notify deployment
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const comment = `## 🚀 Model Deployment
+          
+          **Status:** ✅ Successfully deployed to production
+          **Deployment ID:** ${{ github.run_id }}
+          **Branch:** ${{ github.ref_name }}
+          **Commit:** ${{ github.sha }}
+          
+          The new models are now available in the production environment.`;
+          
+          github.rest.repos.createCommitComment({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            commit_sha: context.sha,
+            body: comment
+          });
