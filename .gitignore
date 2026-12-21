@@ -128,9 +128,9 @@ mlartifacts/
 wandb/
 
 # Models
-models/
-artifacts/
-checkpoints/
+/models/
+/artifacts/
+/checkpoints/
 
 # IDE
 .vscode/
@@ -150,3 +150,6 @@ Thumbs.db
 *.tfstate
 *.tfstate.*
 .terraform/
+/outputs/
+/test_outputs/
+/test_mlruns/

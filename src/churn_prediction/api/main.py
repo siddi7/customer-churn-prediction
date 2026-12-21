@@ -19,6 +19,7 @@ import uvicorn
 from churn_prediction.config import config
 from churn_prediction.models.model_factory import BaseModel
 from churn_prediction.data.data_loader import DataPreprocessor
+from churn_prediction.features.feature_engineer import FeatureEngineer
 from churn_prediction.mlops.pipeline import ModelRegistry
 from churn_prediction.utils.logger import get_logger, setup_logging
 
@@ -103,6 +104,7 @@ class ChurnPredictionAPI:
         """Initialize the API."""
         self.model = None
         self.preprocessor = None
+        self.feature_engineer = None
         self.model_info = None
         self.model_registry = ModelRegistry()
         self.app = self._create_app()
@@ -112,7 +114,7 @@ class ChurnPredictionAPI:
         app = FastAPI(
             title=config.api.title,
             version=config.api.version,
-            description="Production-ready API for customer churn prediction",
+            description="Experimental customer churn prediction API",
             docs_url="/docs",
             redoc_url="/redoc"
         )
@@ -120,8 +122,8 @@ class ChurnPredictionAPI:
         # CORS middleware
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=["*"],
-            allow_credentials=True,
+            allow_origins=[],
+            allow_credentials=False,
             allow_methods=["*"],
             allow_headers=["*"],
         )
@@ -171,7 +173,7 @@ class ChurnPredictionAPI:
             """Predict churn for a single customer."""
             self._validate_auth(credentials)
             
-            if self.model is None or self.preprocessor is None:
+            if self.model is None or self.preprocessor is None or self.feature_engineer is None:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Model not loaded"
@@ -189,7 +191,7 @@ class ChurnPredictionAPI:
                 logger.error(f"Prediction error: {str(e)}")
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Prediction failed: {str(e)}"
+                    detail="Prediction failed"
                 )
         
         @app.post("/predict/batch", response_model=BatchPredictionResponse)
@@ -201,7 +203,7 @@ class ChurnPredictionAPI:
             """Predict churn for multiple customers."""
             self._validate_auth(credentials)
             
-            if self.model is None or self.preprocessor is None:
+            if self.model is None or self.preprocessor is None or self.feature_engineer is None:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Model not loaded"
@@ -233,7 +235,7 @@ class ChurnPredictionAPI:
                 logger.error(f"Batch prediction error: {str(e)}")
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Batch prediction failed: {str(e)}"
+                    detail="Batch prediction failed"
                 )
         
         @app.post("/model/reload")
@@ -276,9 +278,12 @@ class ChurnPredictionAPI:
                 detail="Authentication required"
             )
         
-        # Simplified auth - in production, use proper JWT validation
+        # Local prototype authentication; administrative routes require a separate deployment design. 
+        if admin_required:
+            raise HTTPException(status_code=403, detail='Administrative reload is disabled in the public prototype')
         token = credentials.credentials
-        if token != config.security.secret_key:
+        import secrets
+        if not config.security.secret_key or config.security.secret_key == 'your_secret_key_here' or not secrets.compare_digest(token, config.security.secret_key):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid authentication token"
@@ -302,10 +307,11 @@ class ChurnPredictionAPI:
             preprocessor_path = Path(config.model.registry_path) / "preprocessor.pkl"
             if preprocessor_path.exists():
                 self.preprocessor = joblib.load(preprocessor_path)
+                self.feature_engineer = FeatureEngineer()
+                self.feature_engineer.load_feature_engineer(preprocessor_path.parent / 'feature_engineer.pkl')
             else:
                 # Create a default preprocessor
-                self.preprocessor = DataPreprocessor()
-                logger.warning("Using default preprocessor - may not be properly fitted")
+                raise FileNotFoundError('Fitted preprocessing artifact missing')
             
             # Create model info
             self.model_info = ModelInfo(
@@ -334,6 +340,7 @@ class ChurnPredictionAPI:
             fit_transformers=False
         )
         
+        X_processed = self.feature_engineer.engineer_features(X_processed, fit_transformers=False)
         # Make prediction
         prediction = self.model.predict(X_processed)[0]
         probability = self.model.predict_proba(X_processed)[0, 1]
@@ -361,6 +368,7 @@ class ChurnPredictionAPI:
             fit_transformers=False
         )
         
+        X_processed = self.feature_engineer.engineer_features(X_processed, fit_transformers=False)
         # Make predictions
         predictions = self.model.predict(X_processed)
         probabilities = self.model.predict_proba(X_processed)[:, 1]

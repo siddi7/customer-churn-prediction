@@ -29,7 +29,8 @@ class ModelTrainer:
         self.training_history = {}
         
         # Setup MLflow
-        mlflow.set_tracking_uri(config.mlflow.tracking_uri)
+        import os
+        mlflow.set_tracking_uri(os.getenv('MLFLOW_TRACKING_URI', config.mlflow.tracking_uri))
         mlflow.set_experiment(self.experiment_name)
     
     def train_single_model(
@@ -137,6 +138,7 @@ class ModelTrainer:
                 
                 results[model_type] = (model, params, scores)
                 self.best_models[model_type] = model
+                self.training_history[model_type] = scores
                 
             except Exception as e:
                 logger.error(f"Error training {model_type}: {str(e)}")
@@ -187,63 +189,25 @@ class ModelTrainer:
         cv_folds: int = 5
     ) -> Dict[str, float]:
         """Evaluate model using cross-validation."""
-        from sklearn.metrics import make_scorer, roc_auc_score, accuracy_score, precision_score, recall_score
-        
+        from sklearn.metrics import roc_auc_score, accuracy_score, precision_score, recall_score
         cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=config.training.random_seed)
-        
-        # Define scoring metrics
-        scoring = {
-            'accuracy': make_scorer(accuracy_score),
-            'roc_auc': make_scorer(roc_auc_score, needs_proba=True),
-            'precision': make_scorer(precision_score, zero_division=0),
-            'recall': make_scorer(recall_score, zero_division=0)
-        }
-        
-        scores = {}
-        
-        for metric_name, scorer in scoring.items():
-            if metric_name == 'roc_auc':
-                # For ROC AUC, we need to use predict_proba
-                cv_scores = []
-                for train_idx, val_idx in cv.split(X, y):
-                    X_fold_train, X_fold_val = X.iloc[train_idx], X.iloc[val_idx]
-                    y_fold_train, y_fold_val = y.iloc[train_idx], y.iloc[val_idx]
-                    
-                    # Create and train a new model instance for this fold
-                    fold_model = ModelFactory.create_model(
-                        model.__class__.__name__.replace('Model', '').lower(),
-                        model.model_params
-                    )
-                    fold_model.train(X_fold_train, y_fold_train)
-                    
-                    y_proba = fold_model.predict_proba(X_fold_val)[:, 1]
-                    score = roc_auc_score(y_fold_val, y_proba)
-                    cv_scores.append(score)
-                
-                scores[f'cv_{metric_name}'] = np.mean(cv_scores)
-                scores[f'cv_{metric_name}_std'] = np.std(cv_scores)
-            else:
-                # For other metrics, use regular cross_val_score
-                cv_scores = []
-                for train_idx, val_idx in cv.split(X, y):
-                    X_fold_train, X_fold_val = X.iloc[train_idx], X.iloc[val_idx]
-                    y_fold_train, y_fold_val = y.iloc[train_idx], y.iloc[val_idx]
-                    
-                    fold_model = ModelFactory.create_model(
-                        model.__class__.__name__.replace('Model', '').lower(),
-                        model.model_params
-                    )
-                    fold_model.train(X_fold_train, y_fold_train)
-                    
-                    y_pred = fold_model.predict(X_fold_val)
-                    score = scorer._score_func(y_fold_val, y_pred)
-                    cv_scores.append(score)
-                
-                scores[f'cv_{metric_name}'] = np.mean(cv_scores)
-                scores[f'cv_{metric_name}_std'] = np.std(cv_scores)
-        
-        return scores
-    
+        scores = {k: [] for k in ("accuracy", "roc_auc", "precision", "recall")}
+        for train_idx, val_idx in cv.split(X, y):
+            fold = ModelFactory.create_model(model.model_type, model.model_params)
+            fold.train(X.iloc[train_idx], y.iloc[train_idx])
+            truth = y.iloc[val_idx]
+            prob = fold.predict_proba(X.iloc[val_idx])[:, 1]
+            pred = (prob >= 0.5).astype(int)
+            scores["accuracy"].append(accuracy_score(truth, pred))
+            scores["roc_auc"].append(roc_auc_score(truth, prob))
+            scores["precision"].append(precision_score(truth, pred, zero_division=0))
+            scores["recall"].append(recall_score(truth, pred, zero_division=0))
+        result = {}
+        for metric, values in scores.items():
+            result[f"cv_{metric}"] = float(np.mean(values))
+            result[f"cv_{metric}_std"] = float(np.std(values))
+        return result
+
     def save_best_models(self, output_dir: Path) -> None:
         """Save all trained models to disk."""
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -260,7 +224,7 @@ class ModelTrainer:
             raise ValueError("No models have been trained yet")
         
         # This is a simplified selection - in practice, you'd compare actual scores
-        best_model_name = max(self.best_models.keys())
+        best_model_name = max(self.best_models, key=lambda name: self.training_history[name]['cv_roc_auc'])
         best_model = self.best_models[best_model_name]
         
         return best_model_name, best_model

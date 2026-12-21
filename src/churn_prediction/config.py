@@ -19,7 +19,7 @@ class DatabaseConfig(BaseSettings):
 
 class MLflowConfig(BaseSettings):
     """MLflow configuration."""
-    tracking_uri: str = Field(default="http://localhost:5000", env="MLFLOW_TRACKING_URI")
+    tracking_uri: str = Field(default="file:./mlruns", env="MLFLOW_TRACKING_URI")
     experiment_name: str = Field(default="customer_churn_prediction", env="MLFLOW_EXPERIMENT_NAME")
 
 class WandbConfig(BaseSettings):
@@ -80,7 +80,7 @@ class HyperparametersConfig(BaseSettings):
 
 class SecurityConfig(BaseSettings):
     """Security configuration."""
-    secret_key: str = Field(default="your_secret_key_here", env="SECRET_KEY")
+    secret_key: str = Field(default="", env="SECRET_KEY")
     jwt_secret_key: str = Field(default="your_jwt_secret_key_here", env="JWT_SECRET_KEY")
     jwt_algorithm: str = Field(default="HS256", env="JWT_ALGORITHM")
     jwt_expiration_minutes: int = Field(default=60, env="JWT_EXPIRATION_MINUTES")

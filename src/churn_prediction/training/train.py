@@ -51,33 +51,25 @@ def run_complete_pipeline(
     if not data_loader.validate_data(data):
         raise ValueError("Data validation failed")
     
-    # Step 3: Preprocess data
-    logger.info("Preprocessing data")
-    preprocessor = DataPreprocessor()
-    X, y = preprocessor.preprocess_data(data, target_column='churn', fit_transformers=True)
-    
-    # Save preprocessor
-    preprocessor_path = output_dir / "models" / "preprocessor.pkl"
-    preprocessor_path.parent.mkdir(parents=True, exist_ok=True)
-    preprocessor.save_preprocessor(preprocessor_path)
-    
-    # Step 4: Feature engineering
-    logger.info("Engineering features")
-    feature_engineer = FeatureEngineer()
-    X_engineered = feature_engineer.engineer_features(X, y, fit_transformers=True)
-    
-    # Save feature engineer
-    feature_engineer_path = output_dir / "models" / "feature_engineer.pkl"
-    feature_engineer.save_feature_engineer(feature_engineer_path)
-    
-    # Step 5: Split data
-    logger.info("Splitting data")
-    X_train, X_test, y_train, y_test = DataSplitter.split_data(
-        X_engineered, y,
-        test_size=config.training.train_test_split,
+    # Split raw records before fitting any transforms to protect the held-out set.
+    raw_train, raw_test, _, _ = DataSplitter.split_data(
+        data, data["churn"], test_size=config.training.train_test_split,
         random_state=config.training.random_seed
     )
-    
+    preprocessor = DataPreprocessor()
+    X_train, y_train = preprocessor.preprocess_data(raw_train, fit_transformers=True)
+    X_test, y_test = preprocessor.preprocess_data(raw_test, fit_transformers=False)
+    models_dir = output_dir / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    preprocessor.save_preprocessor(models_dir / "preprocessor.pkl")
+
+    feature_engineer = FeatureEngineer()
+    # Keep the deterministic engineered features; avoid target-driven selection
+    # before internal model-selection cross-validation.
+    X_train = feature_engineer.engineer_features(X_train, fit_transformers=True)
+    X_test = feature_engineer.engineer_features(X_test, fit_transformers=False)
+    feature_engineer.save_feature_engineer(models_dir / "feature_engineer.pkl")
+
     # Step 6: Train models
     logger.info("Training models")
     trainer = ModelTrainer()
@@ -102,6 +94,8 @@ def run_complete_pipeline(
     
     # Extract models for evaluation
     models = {name: result[0] for name, result in training_results.items()}
+    if not models:
+        raise RuntimeError('No model completed training')
     evaluation_results = evaluator.evaluate_multiple_models(models, X_test, y_test)
     
     # Step 8: Save results
@@ -119,10 +113,10 @@ def run_complete_pipeline(
     results_summary = {
         "dataset_info": {
             "total_samples": len(data),
-            "features": list(X_engineered.columns),
+            "features": list(X_train.columns),
             "train_size": len(X_train),
             "test_size": len(X_test),
-            "churn_rate": y.mean()
+            "churn_rate": float(data["churn"].astype(str).str.lower().isin(["yes", "1"]).mean())
         },
         "model_results": {
             name: {
@@ -194,6 +188,10 @@ def predict(model_path, data_path, output_path):
         # Preprocess
         X, _ = preprocessor.preprocess_data(data, target_column=None, fit_transformers=False)
         
+        feature_engineer = FeatureEngineer()
+        feature_engineer.load_feature_engineer(Path(model_path).parent / 'feature_engineer.pkl')
+        X = feature_engineer.engineer_features(X, fit_transformers=False)
+
         # Make predictions
         predictions = model.predict(X)
         probabilities = model.predict_proba(X)[:, 1]
