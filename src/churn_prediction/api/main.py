@@ -17,7 +17,6 @@ import joblib
 import uvicorn
 
 from churn_prediction.config import config
-from churn_prediction.models.model_factory import BaseModel
 from churn_prediction.data.data_loader import DataPreprocessor
 from churn_prediction.features.feature_engineer import FeatureEngineer
 from churn_prediction.mlops.pipeline import ModelRegistry
