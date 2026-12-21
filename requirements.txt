@@ -4,8 +4,8 @@ pandas==2.0.3
 scikit-learn==1.3.0
 xgboost==1.7.6
 lightgbm==4.0.0
-tensorflow==2.13.0
-keras==2.13.1
+tensorflow==2.15.1
+keras==2.15.0
 
 # Data Visualization
 matplotlib==3.7.2
@@ -15,7 +15,7 @@ plotly==5.15.0
 # API and Web Framework
 fastapi==0.101.1
 uvicorn==0.23.2
-pydantic==2.1.1
+pydantic==1.10.15
 
 # MLOps and Experiment Tracking
 mlflow==2.5.0

@@ -43,7 +43,7 @@ class FeatureEngineer:
         features_df = self._create_risk_score_features(features_df)
         
         # Apply feature selection if target provided
-        if target is not None:
+        if (fit_transformers and target is not None) or (not fit_transformers and 'mutual_info' in self.feature_selectors):
             features_df = self._apply_feature_selection(features_df, target, fit_transformers)
         
         if fit_transformers:
@@ -62,12 +62,12 @@ class FeatureEngineer:
             df['tenure_total_charges_ratio'] = df['total_charges'] / (df['tenure'] + 1)
         
         # Service combination features
-        service_cols = ['phone_service', 'internet_service', 'online_security', 
+        service_cols = ['phone_service', 'online_security', 
                        'online_backup', 'device_protection', 'tech_support']
         available_services = [col for col in service_cols if col in df.columns]
         
         if available_services:
-            df['total_services_count'] = df[available_services].sum(axis=1)
+            df['total_services_count'] = (df[available_services] == 1).sum(axis=1)
         
         return df
     
@@ -89,21 +89,9 @@ class FeatureEngineer:
         """Create risk score features based on domain knowledge."""
         df['churn_risk_score'] = 0.0
         
-        # Contract risk (month-to-month is higher risk)
-        if 'contract' in df.columns:
-            df['churn_risk_score'] += (df['contract'] == 0) * 0.3
-        
         # Tenure risk (new customers are higher risk)
         if 'tenure' in df.columns:
             df['churn_risk_score'] += (df['tenure'] < 12) * 0.25
-        
-        # Payment method risk
-        if 'payment_method' in df.columns:
-            df['churn_risk_score'] += (df['payment_method'] == 0) * 0.15
-        
-        # Senior citizen risk
-        if 'senior_citizen' in df.columns:
-            df['churn_risk_score'] += df['senior_citizen'] * 0.1
         
         df['churn_risk_score'] = np.clip(df['churn_risk_score'], 0, 1)
         return df
