@@ -125,7 +125,7 @@ def run_complete_pipeline(
             }
             for name, result in training_results.items()
         },
-        "best_model": evaluator.get_best_model()[0],
+        "best_model": trainer.get_best_model()[0],
         "evaluation_summary": evaluator.comparison_metrics.to_dict('records') if hasattr(evaluator, 'comparison_metrics') else None
     }
     

@@ -52,7 +52,7 @@ class ModelEvaluator:
         plots = self._generate_evaluation_plots(y_test, y_pred, y_pred_proba, model_name)
         
         # Classification report
-        class_report = classification_report(y_test, y_pred, output_dict=True)
+        class_report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
         
         # Feature importance (if available)
         feature_importance = None
@@ -69,6 +69,7 @@ class ModelEvaluator:
             'confusion_matrix': confusion_matrix(y_test, y_pred),
             'feature_importance': feature_importance,
             'plots': plots,
+            'test_data': {'y_true': np.asarray(y_test)},
             'predictions': {
                 'y_pred': y_pred,
                 'y_pred_proba': y_pred_proba

@@ -15,7 +15,7 @@ python -m pip install -r requirements-demo.txt
 python -m pytest tests/test_public_demo.py -q
 ```
 
-The smoke test generates 300 **fictional** telecom rows with a fixed random seed, holds out 25% before preprocessing, fits Random Forest, validates prediction probabilities and reloads saved artifacts. The synthetic labels are generated from a simple probabilistic model; performance on them does not establish real-world accuracy.
+The smoke test generates 300 **fictional** telecom rows with a fixed random seed, holds out 25% before preprocessing, fits Random Forest, validates prediction probabilities and reloads saved artifacts. It also applies and reloads the feature-engineering pipeline. The synthetic labels are generated from a simple probabilistic model; performance on them does not establish real-world accuracy.
 
 ## Design
 
@@ -49,6 +49,6 @@ src/churn_prediction/
 tests/                  Tests, including independent offline smoke test
 ```
 
-The missing data loader and model factory were reconstructed from existing interfaces and tests; no unpublished original implementation or customer dataset was recovered. The full MLflow, API, neural network and deployment workflows are experimental and need integration verification. Install the broader dependencies with `python -m pip install -r requirements.txt` if exploring those components. Use only trusted serialized models and never deploy the prototype with default or placeholder credentials.
+The missing data loader and model factory were reconstructed from existing interfaces and tests; no unpublished original implementation or customer dataset was recovered. The full MLflow, API, neural network and deployment workflows are experimental and need integration verification. The Actions workflow includes a separate broader unit/integration job. Install the test dependencies with `python -m pip install -r requirements-integration.txt` to run `python -m pytest tests/ -q`. Install the broader dependencies with `python -m pip install -r requirements.txt` if exploring those components. Use only trusted serialized models and never deploy the prototype with default or placeholder credentials.
 
 There are no independently verified production, benchmark or coverage claims. The offline smoke workflow reports its actual status in the Actions tab.

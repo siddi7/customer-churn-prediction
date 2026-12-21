@@ -246,25 +246,16 @@ class TestModelTrainer:
         y = pd.Series(np.random.choice([0, 1], 50))
         return X, y
     
-    @patch('mlflow.start_run')
-    @patch('mlflow.log_params')
-    @patch('mlflow.log_metrics')
-    def test_train_single_model(self, mock_log_metrics, mock_log_params, mock_start_run, sample_data):
-        """Test training a single model."""
+    def test_train_single_model(self, sample_data, tmp_path, monkeypatch):
+        """Train against a real isolated local MLflow store."""
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", (tmp_path / "mlruns").as_uri())
         X, y = sample_data
-        trainer = ModelTrainer()
-        
-        # Mock MLflow run context
-        mock_run = Mock()
-        mock_start_run.return_value.__enter__ = Mock(return_value=mock_run)
-        mock_start_run.return_value.__exit__ = Mock(return_value=None)
-        
-        model, scores = trainer.train_single_model('random_forest', X, y, cv_folds=2)
-        
+        trainer = ModelTrainer(experiment_name="unit-test")
+        model, scores = trainer.train_single_model("random_forest", X, y, {"n_estimators": 5}, cv_folds=2)
         assert model.is_trained
-        assert 'cv_accuracy' in scores
-        assert 'cv_roc_auc' in scores
-    
+        assert "cv_accuracy" in scores
+        assert "cv_roc_auc" in scores
+
     def test_get_hyperparameter_space(self, sample_data):
         """Test hyperparameter space generation."""
         trainer = ModelTrainer()
